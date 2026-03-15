@@ -742,6 +742,7 @@ void GameOver_Finalize_GAMEOVR() {  // 89f488
   main_module_index = bak1;
   some_menu_ctr = 2;
   music_control = 11;
+  Accessibility_Speak("Game Over. Continue", true);
 }
 
 void GameOver_SaveAndOrContinue() {  // 89f4c1
@@ -765,6 +766,12 @@ do_inc:
       }
       some_menu_ctr = 12;
       sound_effect_2 = 32;
+      // Narrate game over choice for accessibility
+      {
+        static const char *kGameOverOpts[3] = { "Continue", "Save and Continue", "Save and Quit" };
+        if (subsubmodule_index < 3)
+          Accessibility_Speak(kGameOverOpts[subsubmodule_index], true);
+      }
     }
   }
   if (!((filtered_joypad_L & 0xc0 | filtered_joypad_H) & 0xd0))
@@ -2261,11 +2268,32 @@ uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
   }
 }
 
+// =============================================================================
+//  DIALOGUE ACCESSIBILITY — reads in-game text aloud via TTS
+//
+//  How it works:
+//  The game's text system stores decoded character tokens in messaging_text_buffer[]
+//  (at RAM 0x11200). Each token is either a letter (values 0-111 mapping to
+//  A-Z, a-z, 0-9, punctuation) or a command (waitkey, scroll, next picture, etc.).
+//
+//  Text is split into "parts" by Waitkey/NextPic commands. Each part is spoken
+//  once when rendering begins. DialogueAccessibility_MaybeSpeakCurrentPart() is
+//  called at the top of RenderText_Draw_MessageCharacters() every frame.
+//
+//  During attract/prologue mode (module 20), NextPic commands separate pages
+//  of scrolling story text. The COMMAND_DONE block triggers TTS for the next
+//  part when a NextPic or Waitkey transition completes.
+//
+//  Menu choices (save/quit, game over) are hooked directly in their respective
+//  functions: DisplaySelectMenu(), GameOver_Finalize_GAMEOVR(), etc.
+// =============================================================================
+
 enum {
   kDialogueAccessibilityTextMax = 1024,
   kDialogueAccessibilityCommandBufferMax = 0xDC0,
 };
 
+// Tracks which message and part have been spoken to avoid repeating
 static uint16 dialogue_accessibility_msg_index;
 static uint16 dialogue_accessibility_part_start;
 static bool dialogue_accessibility_part_spoken;
@@ -2660,7 +2688,7 @@ RESTART:;
   }
   if (0) COMMAND_DONE: {
     dialogue_msg_read_pos += 1 + TEXTCMD_MULTIBYTE(cmd);
-    if (TEXTCMD_CMD(cmd) == kTextCmd_Waitkey) {
+    if (TEXTCMD_CMD(cmd) == kTextCmd_Waitkey || TEXTCMD_CMD(cmd) == kTextCmd_NextPic) {
       dialogue_accessibility_part_start = dialogue_msg_read_pos;
       dialogue_accessibility_part_spoken = false;
       DialogueAccessibility_MaybeSpeakCurrentPart();
@@ -2769,6 +2797,8 @@ void RenderText_Draw_Choose2LowOr3() {  // 8ecd1a
     dialogue_message_index = t + 1;
     Text_LoadCharacterBuffer();
     Text_InitVwfState();
+    // Narrate choice change for accessibility
+    Accessibility_Speak(t == 0 ? "Continue Game" : "Save and Quit", true);
   }
 }
 
@@ -3106,4 +3136,5 @@ void DisplaySelectMenu() {
   submodule_index = 11;
   saved_module_for_menu = main_module_index;
   main_module_index = 14;
+  Accessibility_Speak("Save Menu. Continue Game", true);
 }

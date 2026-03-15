@@ -28,6 +28,7 @@
 #include "tile_detect.h"
 #include "util.h"
 #include "audio.h"
+#include "accessibility.h"
 
 static bool g_run_without_emu = 0;
 
@@ -83,6 +84,12 @@ static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
 static bool g_tile_cursor_locked = true;
 static uint16 g_tile_cursor_x, g_tile_cursor_y;
 
+// --- Tolk TTS integration (Windows only) ---
+// Tolk.dll is a screen reader abstraction layer that talks to NVDA, JAWS,
+// Window-Eyes, or falls back to SAPI (Windows speech). It is loaded
+// dynamically so the game still runs without it. Tolk_Output(text, interrupt)
+// is the main speech function — interrupt=true cancels any in-progress speech.
+// See: https://github.com/ndarilek/tolk
 #ifdef _WIN32
 typedef void (__cdecl *Tolk_LoadFn)(void);
 typedef bool (__cdecl *Tolk_OutputFn)(const wchar_t *str, bool interrupt);
@@ -99,12 +106,22 @@ void Accessibility_Speak(const char *text, bool interrupt) {
   if (!g_tolk_output || !text || !text[0])
     return;
 
-  wchar_t wbuf[512];
-  int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf, (int)(sizeof(wbuf) / sizeof(wbuf[0])));
+  int len = (int)strlen(text);
+  int wbuf_size = len + 1;
+  if (wbuf_size < 512) wbuf_size = 512;
+
+  wchar_t stack_buf[512];
+  wchar_t *wbuf = (wbuf_size <= 512) ? stack_buf : (wchar_t *)malloc(wbuf_size * sizeof(wchar_t));
+  if (!wbuf) return;
+
+  int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf, wbuf_size);
   if (n <= 0)
-    n = MultiByteToWideChar(CP_ACP, 0, text, -1, wbuf, (int)(sizeof(wbuf) / sizeof(wbuf[0])));
+    n = MultiByteToWideChar(CP_ACP, 0, text, -1, wbuf, wbuf_size);
   if (n > 0)
     g_tolk_output(wbuf, interrupt);
+
+  if (wbuf != stack_buf)
+    free(wbuf);
 }
 
 static void InitTolkAccessibility() {
@@ -132,6 +149,7 @@ static void InitTolkAccessibility() {
     tolk_try_sapi(true);
   tolk_load();
   Accessibility_Speak("Zelda3 accessibility patch loaded", true);
+  Accessibility_Init();
 }
 
 static void ShutdownTolkAccessibility() {
@@ -561,6 +579,7 @@ int main(int argc, char** argv) {
     SDL_UnlockMutex(g_audio_mutex);
     if (g_tile_cursor_locked && Accessibility_IsGameplayModuleActive())
       Accessibility_SnapTileCursorToLink();
+    Accessibility_Update();
 
     frameCtr++;
 
@@ -754,6 +773,48 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
 }
 
 static void HandleInput(int keyCode, int keyMod, bool pressed) {
+  if (pressed) {
+    // Accessibility hotkeys — F1-F4 are intercepted and the game's
+    // default bindings (load/save state) are suppressed via early return.
+    //   F1 = scan next object       Shift+F1 = scan prev object
+    //   F2 = category next          Shift+F2 = category prev
+    //   F3 = speak current target   Shift+F3 = directions to target
+    //   F4 = read surrounding tiles
+    //   M = location name           Y = player coordinates
+    //   H = health/status           P = pathfind/directions to target
+    if (Accessibility_IsGameplayModuleActive()) {
+      // F1-F4: intercept and return early to prevent game from also
+      // processing them as save/load state keys
+      if (keyCode == SDLK_F1) {
+        if (keyMod & KMOD_SHIFT) Accessibility_ScanPrev();
+        else Accessibility_ScanNext();
+        return;
+      }
+      if (keyCode == SDLK_F2) {
+        if (keyMod & KMOD_SHIFT) Accessibility_CategoryPrev();
+        else Accessibility_CategoryNext();
+        return;
+      }
+      if (keyCode == SDLK_F3) {
+        if (keyMod & KMOD_SHIFT) Accessibility_SpeakNavDirections();
+        else Accessibility_SpeakCurrentTarget();
+        return;
+      }
+      if (keyCode == SDLK_F4) {
+        Accessibility_SpeakSurroundings();
+        return;
+      }
+      if (keyCode == SDLK_p)
+        Accessibility_SpeakNavDirections();
+      if (keyCode == SDLK_m)
+        Accessibility_SpeakLocation();
+      if (keyCode == SDLK_y)
+        Accessibility_SpeakCoordinates(true);
+      if (keyCode == SDLK_h && !(keyMod & KMOD_CTRL))
+        Accessibility_SpeakHealth();
+    }
+  }
+
   if (pressed && Accessibility_IsGameplayModuleActive()) {
     uint16 mask = tilemap_location_calc_mask ? tilemap_location_calc_mask : 0x1f8;
     bool moved = false;

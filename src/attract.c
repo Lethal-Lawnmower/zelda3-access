@@ -9,6 +9,8 @@
 #include "attract.h"
 #include "sprite_main.h"
 
+static uint8 s_attract_last_seq = 0xFF;
+
 const uint16 kMapMode_Zooms1[240] = {
   375, 374, 373, 373, 372, 371, 371, 370, 369, 369, 368, 367, 367, 366, 365, 365,
   364, 363, 363, 361, 361, 360, 359, 359, 358, 357, 357, 356, 355, 355, 354, 354,
@@ -441,6 +443,8 @@ void Attract_InitGraphics() {  // 8cee0c
 
   music_control = 6;
   attract_legend_flag++;
+  s_attract_last_seq = 0xFF;
+  Accessibility_Speak("The Prologue. A Link to the Past", true);
 }
 
 void Attract_FadeInStep() {  // 8ceea6
@@ -647,6 +651,20 @@ void Death_Func31() {  // 8cf0e2
 }
 
 void Attract_EnactStory() {  // 8cf115
+  // Narrate scene transitions for accessibility
+  if (attract_sequence != s_attract_last_seq) {
+    static const char *kSceneNames[] = {
+      "Long ago, in the kingdom of Hyrule...",
+      "The land of Hyrule",
+      "The Wise Men seal the Sacred Realm",
+      "Princess Zelda is imprisoned",
+      "Agahnim breaks the seal",
+    };
+    if (attract_sequence < 5)
+      Accessibility_Speak(kSceneNames[attract_sequence], false);
+    s_attract_last_seq = attract_sequence;
+  }
+
   switch (attract_sequence) {
   case 0: AttractDramatize_PolkaDots(); break;
   case 1: AttractDramatize_WorldMap(); break;
